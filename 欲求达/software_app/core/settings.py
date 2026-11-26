@@ -41,7 +41,7 @@ SOFTWARE_TOOLS_DIR = SOFTWARE_DATA_DIR / "tools"
 MANUAL_BROWSER_PROFILE_ROOT = BROWSER_TOOLS_DIR / "manual_login_profiles"
 DB_PATH = SOFTWARE_DATA_DIR / "content_downloader.db"
 
-ORIGINAL_TWITTER_ROOT = PROJECT_ROOT.parent / "推特爬虫"
+ORIGINAL_TWITTER_ROOT = PROJECT_ROOT.parent / "爬虫" / "推特爬虫"
 TWITTER_ROOT = PROJECT_ROOT / "software_app" / "crawlers" / "twitter"
 PIXIV_ROOT = PROJECT_ROOT / "software_app" / "crawlers" / "pixiv"
 JMCOMIC_ROOT = PROJECT_ROOT / "software_app" / "crawlers" / "jmcomic"

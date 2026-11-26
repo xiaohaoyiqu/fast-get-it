@@ -76,12 +76,12 @@ Instagram 普通帖子链接统一使用 `/p/<id>/`。Instagram 浏览器渲染�
 
 ## 油猴脚本
 
-浏览器脚本单独维护在 [xiaohaoyiqu/tempermonkey-scripts](https://github.com/xiaohaoyiqu/tempermonkey-scripts)。当前项目中的 `油猴脚本/` 是该仓库的本地工作副本，不随欲求达主仓库提交。
+浏览器脚本单独维护在 [xiaohaoyiqu/tempermonkey-scripts](https://github.com/xiaohaoyiqu/tempermonkey-scripts)。本地工作副本位于 `sometools/爬虫/油猴脚本/`，提交归该独立仓库管理。
 
-当前推荐脚本位于：
+当前推荐脚本位于油猴脚本仓库根目录。
 
-- `油猴脚本/bluesky-media-downloader.user.js`
-- `油猴脚本/instagram-media-downloader.user.js`
+- `bluesky-media-downloader.user.js`
+- `instagram-media-downloader.user.js`
 
 脚本适合在已经打开、已经登录的网页中直接处理当前可见内容：
 

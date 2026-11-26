@@ -20,7 +20,14 @@ try:
 except ImportError:
     winreg = None
 
-from .settings import BROWSER_TOOLS_DIR, GOOGLE_IMAGE_ROOT, PROJECT_ROOT, TWITTER_ROOT, ensure_data_dirs
+from .settings import (
+    BROWSER_TOOLS_DIR,
+    GOOGLE_IMAGE_ROOT,
+    ORIGINAL_TWITTER_ROOT,
+    PROJECT_ROOT,
+    TWITTER_ROOT,
+    ensure_data_dirs,
+)
 from .tool_install import staged_tool_payload
 
 
@@ -124,6 +131,7 @@ def legacy_driver_candidates() -> list[Path]:
         TWITTER_ROOT / driver_name(),
         PROJECT_ROOT / "推特爬虫" / driver_name(),
         GOOGLE_IMAGE_ROOT / driver_name(),
+        ORIGINAL_TWITTER_ROOT / driver_name(),
     ]
 
 
