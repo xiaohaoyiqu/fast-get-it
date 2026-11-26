@@ -124,6 +124,9 @@ class _FakeResponse:
     def raise_for_status(self):
         return None
 
+    def close(self):
+        return None
+
     def iter_content(self, chunk_size=1):
         del chunk_size
         yield self._body
@@ -163,6 +166,89 @@ class _ResettingMediaSession(_FakeSession):
 
 
 class WebPageCrawlerDownloadTests(unittest.TestCase):
+    def test_live_preview_adds_review_only_candidates(self):
+        url = "https://example.com/page"
+        html = b"""
+            <img src="/confirmed.png">
+            <div data-lazy-image="/lazy.webp?token=test-secret"></div>
+            <div style="background-image: url('/background.jpg')"></div>
+            <div data-original="/confirmed.png"></div>
+            <div data-video-url="http://127.0.0.1/video.mp4"></div>
+            <div data-media-src="http://[malformed"></div>
+        """
+        crawler = WebPageCrawler()
+        with patch.object(crawler, "_fetch_html", return_value=(html.decode(), url)):
+            preview = crawler.preview(url, {"live": True})
+        review = preview.metadata["media_review_candidates"]
+        self.assertEqual(preview.metadata["media_count"], 1)
+        self.assertEqual(len(review), 2)
+        self.assertNotIn("test-secret", str(review))
+        self.assertTrue(any(row["url"].endswith("background.jpg") for row in review))
+        self.assertEqual(extract_media_candidates(html.decode(), url),
+                         [MediaCandidate("https://example.com/confirmed.png", "image")])
+
+    def test_segmented_download_reassembles_exact_bytes_or_falls_back(self):
+        url = "https://example.com/asset.mp4"
+        original = b"abcdefghijkl"
+        newer = b"ABCDEFGHIJKL"
+        for mode in ("success", "changed_etag", "short_range", "no_ranges", "authenticated"):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory(dir=Path.cwd()) as folder:
+                calls = []
+                workers = threading.Barrier(3)
+
+                class Session:
+                    def __enter__(self):
+                        return self
+
+                    def __exit__(self, *args):
+                        return False
+
+                    def get(self, media_url, *, headers, **kwargs):
+                        requested_range = headers.get("Range")
+                        calls.append(requested_range)
+                        if not requested_range:
+                            body = original if calls.count(None) == 1 else newer
+                            response = _FakeResponse(media_url, body, "video/mp4")
+                            if mode != "no_ranges":
+                                response.headers.update({"Accept-Ranges": "bytes", "ETag": '"v1"'})
+                            if mode == "authenticated":
+                                response.request = requests.Request(
+                                    "GET", media_url, headers={"Authorization": "Bearer fixture"}
+                                ).prepare()
+                            return response
+                        if mode == "success":
+                            workers.wait(3)
+                        start, end = map(int, requested_range.removeprefix("bytes=").split("-"))
+                        if headers.get("If-Range") != '"v1"':
+                            raise AssertionError("Missing strong If-Range validator")
+                        payload = original[start:end + 1]
+                        if mode == "short_range" and start == 4:
+                            payload = payload[:-1]
+                        response = _FakeResponse(media_url, payload, "video/mp4")
+                        response.status_code = 206
+                        response.headers.update({
+                            "Content-Range": f"bytes {start}-{end}/{len(original)}",
+                            "Content-Length": str(end - start + 1),
+                            "ETag": '"v2"' if mode == "changed_etag" and start == 4 else '"v1"',
+                        })
+                        return response
+
+                task = DownloadTask("segments", "website", url, Path(folder), {"webpage_parallel_download": True})
+                records = []
+                with (
+                    patch("software_app.crawlers.webpage.client._validate_public_destination", side_effect=lambda x: x),
+                    patch("software_app.crawlers.webpage.client.make_session", side_effect=lambda **kwargs: Session()),
+                    patch("software_app.crawlers.webpage.segmented.MIN_SEGMENTED_BYTES", 6),
+                ):
+                    WebPageCrawler(Session()).download(task, CallbackSet(on_file=records.append), threading.Event())
+                self.assertEqual(len(records), 1)
+                self.assertEqual(records[0].metadata["transfer_mode"], "segmented" if mode == "success" else "single")
+                self.assertEqual(records[0].path.read_bytes(), newer if mode in {"changed_etag", "short_range"} else original)
+                self.assertEqual(set(calls) - {None}, {"bytes=0-3", "bytes=4-7", "bytes=8-11"}
+                                 if mode not in {"no_ranges", "authenticated"} else set())
+                self.assertEqual(calls.count(None), 2 if mode in {"changed_etag", "short_range"} else 1)
+                self.assertFalse(list(Path(folder).rglob("*.part")))
+
     def test_image_conversion_retries_transient_windows_file_lock(self):
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp_dir:
             source = Path(temp_dir) / "source.png"

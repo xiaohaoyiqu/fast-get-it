@@ -41,9 +41,13 @@ class TargetPreviewRenderer:
     def render_profile(self, payload: dict, source: str, fallback_text: str = "") -> None:
         self.render_html(build_profile_preview_html(payload, source), fallback_text or build_profile_preview_text(payload, source))
 
-    def render_page_html(self, html_content: str, source_url: str = "", fallback_text: str = "") -> None:
+    def render_page_html(self, html_content: str, source_url: str = "", fallback_text: str = "",
+                         *, review_text: str = "") -> None:
         """Render untrusted crawler HTML as a static, sanitized document."""
         safe_html = sanitize_page_html(html_content, source_url=source_url)
+        if review_text:
+            review = "<pre>" + html.escape(review_text) + "</pre><hr>"
+            safe_html = safe_html.replace("<body>", "<body>" + review, 1)
         self.render_html(safe_html, fallback_text or _html_to_text(safe_html))
 
 

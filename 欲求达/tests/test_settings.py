@@ -46,6 +46,7 @@ class Desktop(SettingsTabMixin):
             "google_wait": 20,
             "google_max_files": 60,
             "webpage_timeout": 90,
+            "webpage_parallel_download": True,
             "pixiv_max_works": 37,
             "pixiv_filter_ai": False,
             "pixiv_visibility": "私密",
@@ -155,7 +156,8 @@ class SettingsTests(unittest.TestCase):
         # One previous-value read and one atomic write for this configuration.
         self.assertEqual(connect.call_count, 2)
         values = AppStorage(self.storage.db_path).get_settings()
-        self.assertEqual(len(values), 54)
+        self.assertEqual(len(values), 55)
+        self.assertTrue(values["webpage_parallel_download"])
         self.assertEqual(values["file_conflict"], "reuse")
         self.assertFalse(values["speed_limit_enabled"])
         self.assertEqual(values["speed_limit_kib"], 1024)

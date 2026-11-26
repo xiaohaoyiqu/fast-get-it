@@ -14,6 +14,7 @@ from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
 
 try:
+    from software_app.core.error_policy import PlatformLoginError
     from software_app.core.task_control import task_cancelled, task_wait
     from .download_method import DownloadFailureRecord, DownloadRecord, configure_downloads
     from .driver_init import cookies_web, get_twitter_name, initialize_driver
@@ -22,6 +23,7 @@ except ImportError:  # Preserve direct script execution.
     project_root = str(Path(__file__).resolve().parents[3])
     if project_root not in sys.path:
         sys.path.insert(0, project_root)
+    from software_app.core.error_policy import PlatformLoginError
     from software_app.core.task_control import task_cancelled, task_wait
     from download_method import DownloadFailureRecord, DownloadRecord, configure_downloads
     from driver_init import cookies_web, get_twitter_name, initialize_driver
@@ -321,7 +323,7 @@ def wait_for_media_page(driver, timeout=30, cancel_event=None, on_status=None):
             if cancel_event is not None and task_cancelled(cancel_event):
                 raise RuntimeError("任务已取消")
             if page_has_login_or_restriction(driver):
-                raise RuntimeError("当前页面仍是登录/限制页面，说明 cookie 未生效或账号仍被 X 限制。")
+                raise PlatformLoginError("当前页面仍是登录/限制页面，说明 cookie 未生效或账号仍被 X 限制。")
 
             cells = driver.find_elements(By.CSS_SELECTOR, "div[data-testid='cellInnerDiv']")
             if cells:
@@ -730,7 +732,7 @@ def initialize_authenticated_driver(cookie_file, config):
         cookies_web(driver, cookie_file)
 
         if not driver.get_cookie("auth_token") or not driver.get_cookie("ct0"):
-            raise RuntimeError("浏览器中没有成功设置 auth_token/ct0，请检查 X_cookie.json。")
+            raise PlatformLoginError("浏览器中没有成功设置 auth_token/ct0，请检查 X_cookie.json。")
         return driver
     except Exception:
         try:

@@ -1,4 +1,7 @@
+import json
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -9,7 +12,9 @@ from software_app.core.bluesky_account import BlueskyAccountManager
 from software_app.core.browser_driver import BrowserDriverStatus, chromedriver_status, versions_compatible
 from software_app.core.network_policy import HTTP_BACKOFF, network_task_scope
 from software_app.core.adapter import TaskCancelled
+from software_app.core.error_policy import classify_error, task_failure_metadata
 from software_app.core.preflight import inspect_environment
+from software_app.core.task_manager import TaskManager
 from software_app.crawlers.webpage.client import _request_public_url
 from software_app.ui.tk_app import SoftwareDesktop
 from software_app.ui.task_queue_tab import TaskQueueTabMixin
@@ -20,9 +25,62 @@ class DesktopImprovementTests(unittest.TestCase):
         HTTP_BACKOFF.clear()
         self.addCleanup(HTTP_BACKOFF.clear)
 
-    def test_retry_buttons_keep_original_by_default_and_current_is_explicit(self):
-        import json
+    def test_doctor_json_distinguishes_missing_tools_and_keeps_all_checks(self):
+        from run_software import print_doctor
 
+        driver = BrowserDriverStatus(Path("chromedriver"), "123.0.1", "123.0.2", "path", "available")
+        output = StringIO()
+        with (
+            patch("software_app.core.preflight.chromedriver_status", return_value=driver) as browser,
+            patch("software_app.core.preflight.find_ffmpeg", return_value=None),
+            patch("software_app.core.preflight.find_aria2c", return_value=(Path("aria2c"), "path")),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(print_doctor(str(Path.cwd()), True, False), 1)
+        browser.assert_called_once_with(auto_download=False)
+        report = json.loads(output.getvalue())
+        checks = {check["id"]: check for check in report["checks"]}
+        self.assertFalse(report["ok"])
+        self.assertIsNone(checks["output_directory"]["writable"])
+        self.assertTrue(checks["chromedriver"]["ok"])
+        self.assertEqual(checks["ffmpeg"]["code"], "ffmpeg_missing")
+        self.assertTrue(checks["aria2"]["ok"])
+
+    def test_failure_advice_uses_persisted_codes_and_retry_after(self):
+        response = requests.Response()
+        response.status_code = 429
+        response.headers["Retry-After"] = "120"
+        error = requests.HTTPError(response=response)
+        with patch("software_app.core.error_policy.time.time", return_value=1000):
+            metadata = task_failure_metadata(error, classify_error(error))
+        self.assertEqual(metadata["retry_not_before"], 1120)
+        state = TaskQueueTabMixin()
+        state._open_task_repair_settings = Mock()
+        row = {"status": "failed", "module_id": "ehentai", "target": "https://exhentai.org/g/1/a"}
+        denial = [{"level": "error", "metadata_json": '{"error_code":"access_denied"}'}]
+        advice, label, choose_login = state._task_failure_advice(row, {}, denial, {})
+        self.assertIn("登录", label)
+        choose_login()
+        state._open_task_repair_settings.assert_called_once_with("ExHentai 里站")
+        rate = [{"level": "error", "metadata_json": json.dumps(metadata)}]
+        self.assertIn("后重试", state._task_failure_advice(row, {}, rate, {})[0])
+        disk = [{"level": "error", "metadata_json": '{"error_code":"disk_full"}'}]
+        self.assertEqual(state._task_failure_advice(row, {}, disk, {})[2], state._retry_task_with_new_directory)
+
+    def test_retry_with_directory_override_prepares_the_task_in_that_directory(self):
+        manager = Mock(spec=TaskManager)
+        manager.storage = Mock()
+        manager.storage.get_task.return_value = {
+            "status": "failed", "module_id": "website", "target": "https://example.com/",
+            "options_json": "{}", "output_dir": "previous",
+        }
+        new_directory = Path("chosen")
+        manager.prepare_task_settings.side_effect = lambda module, target, directory, options: (directory, options)
+        TaskManager.retry_task(manager, "old-id", output_dir_override=new_directory)
+        self.assertEqual(manager.prepare_task_settings.call_args.args[2], new_directory)
+        self.assertEqual(manager.start_task.call_args.args[2], new_directory)
+
+    def test_retry_buttons_keep_original_by_default_and_current_is_explicit(self):
         row = {
             "task_id": "old",
             "module_id": "twitter",

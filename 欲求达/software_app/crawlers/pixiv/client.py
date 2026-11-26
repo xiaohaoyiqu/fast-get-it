@@ -14,6 +14,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
 from software_app.core.adapter import TaskCancelled
+from software_app.core.error_policy import PlatformLoginError
 from software_app.core.network_policy import HTTP_BACKOFF, record_http_backoff
 from software_app.crawlers.common import request_get
 from software_app.core.response_read import read_response_text
@@ -568,7 +569,7 @@ class PixivCrawler:
             url += "?" + "&".join(query)
         text, final_url = self._text(url, timeout=(10, 45))
         if f"/users/{owner_id}/following" not in final_url and f"/users/{owner_id}/following" not in text:
-            raise RuntimeError("Pixiv 将关注页重定向到了登录页")
+            raise PlatformLoginError("Pixiv 将关注页重定向到了登录页")
         parsed = parse_following_html(text, rest)
         parsed.update({"page": page, "source": "html"})
         return parsed

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -32,6 +33,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     subparsers.add_parser("modules", help="列出已注册模块")
     subparsers.add_parser("plugins", help="列出内置和外部平台插件加载状态")
+
+    doctor_parser = subparsers.add_parser("doctor", help="检查保存目录、ChromeDriver、FFmpeg 和 aria2")
+    doctor_parser.add_argument("--json", action="store_true", help="输出结构化 JSON")
+    doctor_parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR), help="要检查的保存目录")
+    doctor_parser.add_argument("--probe-write", action="store_true", help="通过自动清理的临时文件验证写权限")
 
     driver_parser = subparsers.add_parser("browser-driver", help="检测或下载全局 ChromeDriver")
     driver_parser.add_argument("--download", action="store_true", help="缺少或版本不匹配时自动下载 ChromeDriver")
@@ -77,6 +83,7 @@ def build_parser() -> argparse.ArgumentParser:
     download_parser.add_argument("target")
     download_parser.add_argument("-t", "--types", default="1234")
     download_parser.add_argument("--output-dir", default=str(DEFAULT_OUTPUT_DIR))
+    download_parser.add_argument("--segmented", action="store_true", help="为普通网页的公开大媒体启用分段下载")
 
     library_parser = subparsers.add_parser("library", help="列出下载库文件")
     library_parser.add_argument("--module")
@@ -92,6 +99,16 @@ def print_modules() -> int:
         warning_text = f" | {len(warnings)} warning(s)" if warnings else ""
         print(f"{adapter.module_id:14} {adapter.display_name:16} {adapter.info.stage}{warning_text}")
     return 0
+
+
+def print_doctor(output_dir: str, as_json: bool, probe_write: bool) -> int:
+    from software_app.core.preflight import inspect_environment
+
+    checks: list[dict] = []
+    report, _ = inspect_environment(output_dir, probe_write=probe_write, checks=checks)
+    ok = all(check["ok"] for check in checks)
+    print(json.dumps({"version": 1, "ok": ok, "checks": checks}, ensure_ascii=False) if as_json else report)
+    return 0 if ok else 1
 
 
 def print_browser_driver_status(download: bool) -> int:
@@ -273,6 +290,8 @@ def preview_target(module_id: str, target: str, types: str, live: bool = False, 
             print(f"{key}: {metadata[key]}")
     if metadata.get("search_results"):
         print(f"results: {len(metadata['search_results'])}")
+    for item in metadata.get("media_review_candidates") or ():
+        print(f"低置信候选（仅供核对） {item['source']} · {item['url']}")
     return 0
 
 
@@ -293,14 +312,15 @@ def search_targets(module_id: str, query: str, limit: int, headless: bool = Fals
     return 0
 
 
-def download_target(module_id: str, target: str, types: str, output_dir: str) -> int:
+def download_target(module_id: str, target: str, types: str, output_dir: str, segmented: bool = False) -> int:
     context = create_app_context()
     callbacks = ConsoleCallbacks()
     task = context.task_manager.start_task(
         module_id,
         target,
         Path(output_dir),
-        {"types": types, "proxy_url": str(context.storage.get_setting("proxy_url", "") or "")},
+        {"types": types, "proxy_url": str(context.storage.get_setting("proxy_url", "") or ""),
+         "webpage_parallel_download": segmented},
         CallbackSet(
             on_progress=callbacks.on_progress,
             on_file=callbacks.on_file,
@@ -331,6 +351,8 @@ def main() -> int:
         return print_modules()
     if args.command == "plugins":
         return print_plugins()
+    if args.command == "doctor":
+        return print_doctor(args.output_dir, args.json, args.probe_write)
     if args.command == "browser-driver":
         return print_browser_driver_status(args.download)
     if args.command == "aria2":
@@ -348,7 +370,9 @@ def main() -> int:
     if args.command == "search":
         return search_targets(args.module, args.query, args.limit, args.headless, args.scope)
     if args.command == "download":
-        return download_target(args.module, args.target, args.types, args.output_dir)
+        if args.segmented and args.module != "website":
+            parser.error("--segmented 只适用于 website 模块")
+        return download_target(args.module, args.target, args.types, args.output_dir, args.segmented)
     if args.command == "library":
         return print_library(args.module, args.limit)
     parser.print_help()

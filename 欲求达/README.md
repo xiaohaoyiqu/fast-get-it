@@ -45,6 +45,18 @@ python -m venv .venv
 
 完整步骤见 [用户手册](文档/用户手册.md)。
 
+失败任务详情会显示对应的处理建议。登录问题可以打开对应平台的登录设置，磁盘或文件写入问题可以为当前任务选择新目录重试。站点发送 `Retry-After` 时，限流提示会显示建议重试时间。
+
+普通网页的在线预览会标出从背景图和非常见延迟加载属性得到的低置信媒体候选，供手动核对。设置中的「网页大文件分段下载」默认关闭。开启后，对至少 64 MiB、支持字节范围并返回强 ETag 的无账号媒体最多使用三路并发；发现响应不一致时回退单连接。分段支持本次任务暂停和恢复，任务退出后重新下载。
+
+命令行可以检查本机工具和保存目录。`--probe-write` 使用短暂的临时文件验证写权限。所有检查通过时退出码为 `0`，有检查失败或工具缺失时为 `1`。
+
+```powershell
+python run_software.py doctor --json --output-dir . --probe-write
+python run_software.py preview website "https://example.com/page" --live
+python run_software.py download website "https://example.com/media.mp4" --segmented
+```
+
 ## 登录与数据
 
 通过设置页填写或导入所需登录资料。E-Hentai 与 ExHentai 分别保存 Cookie；保存和联网验证为独立操作。

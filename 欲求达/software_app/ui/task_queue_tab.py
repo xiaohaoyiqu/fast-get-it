@@ -4,8 +4,10 @@ import json
 import os
 import threading
 import tkinter as tk
+from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+from urllib.parse import urlsplit
 
 from software_app.core.security import redact_sensitive_data, safe_error_message
 from software_app.core.adapter import TaskCancelled
@@ -14,6 +16,19 @@ from software_app.core.person_config import settings_source
 from software_app.ui.desktop_support import retry_route_for_task, bounded_int as _bounded_int
 from software_app.ui.platform_config import PLATFORM_CONTENT_SCOPES, TASK_STATUS_LABELS
 from software_app.ui.layout import ResponsiveToolbar, ScrollableControls, wrap_label
+
+
+_LOGIN_PLATFORMS = {
+    "twitter": "Twitter/X", "pixiv": "Pixiv", "jmcomic": "JMComic",
+    "instagram": "Instagram", "ehentai": "E-Hentai 表站", "hentaipaw": "HentaiPaw",
+}
+_FILE_FAILURE_ADVANCE = {
+    "disk_full": "请释放空间后重试，或选择空间足够的磁盘重新下载。",
+    "file_permission": "请确认目录允许写入，或选择其他目录重试。",
+    "file_busy": "请关闭占用文件的程序，再按原设置重试。",
+    "file_conflict": "请检查同名文件，或选择其他目录重试。",
+    "file_error": "请检查保存目录、剩余空间和文件占用情况。",
+}
 
 
 class TaskQueueTabMixin:
@@ -83,8 +98,18 @@ class TaskQueueTabMixin:
         task_selection = ttk.Label(detail_header, textvariable=self.task_detail_var, style="Small.TLabel")
         task_selection.grid(row=0, column=0, sticky="ew", pady=(0, 4))
         wrap_label(task_selection, detail_header)
+        self.task_failure_panel = ttk.Frame(detail_header, style="FlatPanel.TFrame")
+        self.task_failure_panel.columnconfigure(0, weight=1)
+        self.task_failure_panel.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        failure_note = ttk.Label(self.task_failure_panel, style="Small.TLabel")
+        failure_note.grid(row=0, column=0, sticky="ew")
+        wrap_label(failure_note, self.task_failure_panel)
+        self.task_failure_note = failure_note
+        self.task_failure_button = ttk.Button(self.task_failure_panel, width=0, style="Compact.TButton")
+        self.task_failure_button.grid(row=1, column=0, sticky="w", pady=(4, 0))
+        self.task_failure_panel.grid_remove()
         detail_actions = ResponsiveToolbar(detail_header, style="FlatPanel.TFrame", max_columns=6)
-        detail_actions.grid(row=1, column=0, sticky="ew")
+        detail_actions.grid(row=2, column=0, sticky="ew")
         self.task_retry_button = ttk.Button(detail_actions, text="按原设置重试", width=0, style="Compact.TButton", command=self._retry_selected_task)
         self.task_retry_button.grid(row=0, column=1, padx=(6, 0))
         self.task_cancel_button = ttk.Button(detail_actions, text="批量取消", width=0, style="Compact.TButton", command=self._cancel_selected_task)
@@ -409,6 +434,7 @@ class TaskQueueTabMixin:
         return not self.storage.list_files(task_id=str(row.get("task_id") or ""), limit=1)
 
     def _render_selected_task(self) -> None:
+        self.task_failure_panel.grid_remove()
         rows = self._selected_task_rows()
         if not rows:
             self.task_detail_var.set("选择一个任务查看参数、日志和已下载文件")
@@ -502,6 +528,15 @@ class TaskQueueTabMixin:
                          f"失败 {summary.get('failed', 0)} / 待处理 {summary.get('pending', 0)} / 已补全 {summary.get('repaired', 0)}")
         if error:
             lines.extend(("", "错误:", error))
+        if status in {"failed", "partial"}:
+            advice, action_label, action = self._task_failure_advice(row, options, logs, summary)
+            self.task_failure_note.configure(text=f"{error.splitlines()[0][:200]}\n{advice}" if error else advice)
+            self.task_failure_panel.grid()
+            if action is not None:
+                self.task_failure_button.configure(text=action_label, command=action)
+                self.task_failure_button.grid()
+            else:
+                self.task_failure_button.grid_remove()
         visible_options = {
             key: value for key, value in options.items()
             if not str(key).startswith("_task_concurrency_") and key not in {"_retry_media", "_media_retry_of"}
@@ -528,6 +563,83 @@ class TaskQueueTabMixin:
             self.task_folder_button.state(["!disabled"])
         else:
             self.task_folder_button.state(["disabled"])
+
+    def _task_failure_advice(self, row, options, logs, summary):
+        if row.get("status") == "partial" and summary:
+            return "查看失败和待处理的媒体，确认后使用「仅补未完成媒体」。", "查看未完成媒体", self._open_media_results
+        details = {}
+        for log in reversed(logs):
+            if log["level"] != "error":
+                continue
+            try:
+                metadata = json.loads(log["metadata_json"])
+            except (TypeError, ValueError, KeyError, IndexError):
+                continue
+            if isinstance(metadata, dict) and metadata.get("error_code"):
+                if metadata.get("task_failure") is True:
+                    details = metadata
+                    break
+                if not details:
+                    details = metadata
+        code = details.get("error_code")
+        if code == "access_denied":
+            platform = _LOGIN_PLATFORMS.get(row.get("module_id"))
+            if platform == "Pixiv" and options.get("input_kind") == "fanbox":
+                platform = "FANBOX"
+            if platform == "E-Hentai 表站":
+                target = str(row.get("normalized_target") or row.get("target") or "")
+                try:
+                    host = urlsplit(target).hostname
+                except ValueError:
+                    host = ""
+                if host == "exhentai.org" or "里站" in str(options.get("content_scope") or ""):
+                    platform = "ExHentai 里站"
+            if platform:
+                return ("请确认当前账号有权限，并检查该平台的登录状态后再重试。",
+                        "打开平台登录设置", lambda: self._open_task_repair_settings(platform))
+            return "请在浏览器确认页面可访问，并检查目标地址与访问权限。", "", None
+        if code in _FILE_FAILURE_ADVANCE:
+            if code == "file_busy":
+                return _FILE_FAILURE_ADVANCE[code], "打开输出目录", self._open_selected_task_folder
+            return _FILE_FAILURE_ADVANCE[code], "换目录重试", self._retry_task_with_new_directory
+        if code == "rate_limited":
+            try:
+                when = datetime.fromtimestamp(float(details["retry_not_before"])).astimezone()
+            except (KeyError, OverflowError, OSError, TypeError, ValueError):
+                return "站点正在限流。请稍后重试，或降低该平台的并发数。", "", None
+            return f"站点建议在 {when:%Y-%m-%d %H:%M:%S %Z} 后重试。", "", None
+        if code in {"browser_session_lost", "browser_process", "browser_memory"}:
+            return "请检查浏览器是否仍在运行、驱动是否匹配，以及可用内存，再重试任务。", "", None
+        if code in {"proxy_error", "network_error", "timeout", "tls_error", "server_temporary"}:
+            return "请检查站点访问和代理设置，连接恢复后重试。", "", None
+        if code in {"not_found", "request_invalid"}:
+            return "请核对资源是否仍在，以及地址是否完整。", "", None
+        return "展开下方日志确认失败原因。若部分媒体已入库，可查看逐媒体结果。", "", None
+
+    def _open_task_repair_settings(self, platform):
+        self.cookie_capture_platform_var.set(platform)
+        self._cookie_capture_selection_changed()
+        self.notebook.select(self.settings_tab)
+
+        def reveal():
+            region = self.settings_canvas.bbox("all")
+            if region and region[3] > region[1]:
+                position = self.cookie_settings_frame.winfo_y()
+                self.settings_canvas.yview_moveto(position / (region[3] - region[1]))
+                self.cookie_capture_combo.focus_set()
+
+        self.after_idle(reveal)
+
+    def _retry_task_with_new_directory(self):
+        row = self._selected_task_row()
+        if not row:
+            return
+        original = Path(str(row.get("output_dir") or self.output_dir_var.get()))
+        initial_dir = original if original.is_dir() else original.parent
+        selected = filedialog.askdirectory(initialdir=str(initial_dir), parent=self,
+                                             title="选择此任务的新保存目录")
+        if selected:
+            self._retry_selected_task(output_dir=Path(selected))
 
     def _update_task_activity_from_event(self, event) -> None:
         task_id = str(getattr(event, "task_id", "") or "")
@@ -690,7 +802,7 @@ class TaskQueueTabMixin:
         self.status_var.set(f"已导出 {len(safe_logs)} 条日志：{path}")
         self._append_log(f"任务日志已导出：task={task_id}, count={len(safe_logs)}")
 
-    def _retry_selected_task(self, *, use_current_settings: bool = False) -> None:
+    def _retry_selected_task(self, *, use_current_settings: bool = False, output_dir: Path | None = None) -> None:
         rows = [row for row in self._selected_task_rows() if self._task_can_retry(row)]
         if not rows:
             messagebox.showwarning("未选择任务", "请先选择失败、已取消，或旧版零文件完成的相似图片任务")
@@ -715,12 +827,16 @@ class TaskQueueTabMixin:
         ]
         if len(rows) > 10:
             target_lines.append(f"  ……另有 {len(rows) - 10} 项")
+        directory_notice = (
+            f"将沿用原任务的参数并保存到 {output_dir}。\n" if output_dir is not None else
+            "将使用当前保存设置，并重新匹配人物配置（人物目录也可能变化）。\n" if use_current_settings else
+            "将沿用每个原任务的参数、人物配置快照和输出目录。\n"
+        )
         if not messagebox.askyesno(
             "确认批量重试",
             f"将为 {len(rows)} 个可重试任务新建下载任务：\n\n{summary}\n\n"
             f"目标：\n{chr(10).join(target_lines)}\n\n"
-            + ("将使用当前保存设置，并重新匹配人物配置（人物目录也可能变化）。\n" if use_current_settings else
-             "将沿用每个原任务的参数、人物配置快照和输出目录。\n") +
+            + directory_notice +
             "任务会重新进入队列，并按各平台并发设置运行。可能再次下载已有文件；是否继续？",
             parent=self,
         ):
@@ -743,6 +859,7 @@ class TaskQueueTabMixin:
                     task = self.manager.retry_task(
                         str(row["task_id"]), callbacks,
                         allow_empty_completed=str(row.get("status")) == "completed",
+                        output_dir_override=output_dir,
                         before_start=claim_retry,
                     )
                     created.append(task.task_id)
@@ -819,6 +936,8 @@ class TaskQueueTabMixin:
                         }
                     )
                     options.update(retry_overrides)
+                elif routed_module == "website":
+                    options["webpage_parallel_download"] = self.storage.get_setting("webpage_parallel_download", False) is True
                 task = self.manager.retry_task(
                     str(row["task_id"]), callbacks,
                     allow_empty_completed=str(row.get("status")) == "completed",

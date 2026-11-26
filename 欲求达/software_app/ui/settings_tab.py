@@ -280,6 +280,8 @@ class SettingsTabMixin:
         ttk.Label(option_grid, text="总速率 KiB/s", style="Panel.TLabel").grid(row=1, column=4, sticky="w", pady=(9, 0))
         ttk.Spinbox(option_grid, from_=1, to=1048576, textvariable=self.speed_limit_kib_var, width=10).grid(
             row=1, column=5, sticky="w", padx=(6, 18), pady=(9, 0))
+        ttk.Checkbutton(option_grid, text="网页大文件分段下载", variable=self.webpage_parallel_download_var).grid(
+            row=1, column=6, columnspan=2, sticky="w", pady=(9, 0))
         ttk.Label(option_grid, text="保存后立即作用于本实例 HTTP 媒体（含 Bluesky HLS 分片）；不含浏览器、其他外部引擎和 BT。关闭时保留数值。",
                   style="Small.TLabel", wraplength=680).grid(row=2, column=0, columnspan=8, sticky="w", pady=(6, 0))
 
@@ -1037,6 +1039,7 @@ class SettingsTabMixin:
             "google_manual_wait": manual_wait,
             "webpage_max_files": max_files,
             "webpage_read_timeout": webpage_timeout,
+            "webpage_parallel_download": self.webpage_parallel_download_var.get(),
             "pixiv_max_works": pixiv_max_works,
             "pixiv_filter_ai": pixiv_filter_ai,
             "pixiv_visibility": pixiv_visibility,

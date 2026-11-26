@@ -317,6 +317,7 @@ class SoftwareDesktop(
         self.google_max_files_var = tk.IntVar(value=saved_google_max_files)
         self.google_wait_var = tk.IntVar(value=saved_google_wait)
         self.webpage_timeout_var = tk.IntVar(value=saved_webpage_timeout)
+        self.webpage_parallel_download_var = tk.BooleanVar(value=saved_settings.get("webpage_parallel_download") is True)
         self.pixiv_max_works_var = tk.IntVar(value=saved_pixiv_max_works)
         self.pixiv_filter_ai_var = tk.BooleanVar(value=saved_pixiv_filter_ai)
         self.pixiv_visibility_var = tk.StringVar(
@@ -1850,10 +1851,21 @@ class SoftwareDesktop(
                 metadata_lines.append(f"- {key}: {value}")
         if metadata_lines:
             lines.extend(["", "抓取信息:", *metadata_lines])
+        review = metadata.get("media_review_candidates") or []
+        review_text = ""
+        if preview.module_id == "website" and review:
+            review_text = "\n".join([
+                "低置信媒体候选（仅供核对）",
+                *(f"{item['source']} · {item['url']}" for item in review),
+            ])
+            lines.extend(("", review_text))
         fallback = "\n".join(line for line in lines if line)
         page_html = str(metadata.get("page_html") or "")
         if page_html and hasattr(self.preview_text, "render_page_html"):
-            self.preview_text.render_page_html(page_html, preview.normalized_target, fallback)
+            if review_text:
+                self.preview_text.render_page_html(page_html, preview.normalized_target, fallback, review_text=review_text)
+            else:
+                self.preview_text.render_page_html(page_html, preview.normalized_target, fallback)
         else:
             self._write_text(self.preview_text, fallback)
 

@@ -2031,6 +2031,8 @@ class FollowingTabMixin:
             "rename_downloads": bool(settings.get("rename_downloads", True)),
             "delete_source_after_rename": bool(settings.get("delete_source_after_rename", True)),
         }
+        if module_id == "website":
+            options["webpage_parallel_download"] = settings.get("webpage_parallel_download") is True
         if target and module_id == "pixiv":
             options["max_works"] = _bounded_int(
                 settings.get("pixiv_max_works", 20), 20, 1, 100

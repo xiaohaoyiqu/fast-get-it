@@ -21,7 +21,7 @@ from .task_control import TaskControl, task_cancelled, task_wait
 from .instance_lease import InstanceLease
 from .bandwidth import apply_bandwidth_settings
 from .file_conflict import conflict_policy
-from .error_policy import classify_error
+from .error_policy import classify_error, task_failure_metadata
 from .network_policy import network_task_scope
 from .browser_pool import apply_browser_settings, browser_task_scope
 from .person_config import PersonConfigs
@@ -229,6 +229,7 @@ class TaskManager:
         failed_only: bool = False,
         media_keys: list[str] | None = None,
         use_current_settings: bool = False,
+        output_dir_override: Path | None = None,
         before_start: Callable[[str, str, Path, dict], None] | None = None,
     ) -> DownloadTask:
         """Create a new task from a failed/cancelled task or a legacy empty discovery task."""
@@ -263,6 +264,8 @@ class TaskManager:
             raise ValueError(f"状态为 {status} 的任务不能重试")
         if media_keys is not None and not failed_only:
             raise ValueError("选择媒体只能用于补下未完成项")
+        if output_dir_override is not None and (failed_only or "_retry_media" in options):
+            raise ValueError("逐媒体补下沿用原目录；如需更改目录，请重试完整任务")
         if use_current_settings and module_id == "ehentai":
             from .aria2_bt import saved_aria2_limits
 
@@ -302,7 +305,8 @@ class TaskManager:
         # A retry is a new task; the original batch item already owns its task ID.
         options.pop("_batch_id", None)
         options.pop("_batch_position", None)
-        output_dir, options = self.prepare_task_settings(module_id, target, Path(str(row["output_dir"])), options)
+        base_dir = output_dir_override if output_dir_override is not None else Path(str(row["output_dir"]))
+        output_dir, options = self.prepare_task_settings(module_id, target, base_dir, options)
         if before_start is not None:
             before_start(module_id, target, output_dir, options)
         return self.start_task(
@@ -751,7 +755,7 @@ class TaskManager:
                     "warning" if status == "cancelled" else "error",
                     error,
                     status=status,
-                    metadata={"error_code": error_info.code, "retryable": error_info.retryable},
+                    metadata=task_failure_metadata(exc, error_info) if status == "failed" else {},
                 )
             )
         finally:

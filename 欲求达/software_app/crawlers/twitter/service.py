@@ -12,6 +12,7 @@ from typing import Any
 
 from software_app.core.adapter import TaskCancelled
 from software_app.core.blocklist import BlocklistStore
+from software_app.core.error_policy import PlatformLoginError
 from software_app.core.events import CallbackSet
 from software_app.core.security import safe_error_message
 from software_app.core.models import DownloadTask, FileRecord, ProgressEvent, classify_file
@@ -127,7 +128,10 @@ class TwitterCrawlerService:
 
         if task_cancelled(cancel_event):
             raise TaskCancelled("任务已取消")
-        ensure_cookie_file(str(cookie_path))
+        try:
+            ensure_cookie_file(str(cookie_path))
+        except FileNotFoundError as exc:
+            raise PlatformLoginError("尚未找到 X 的登录 Cookie，请在设置中导入或重新获取。") from exc
         task.output_dir.mkdir(parents=True, exist_ok=True)
         record_path.parent.mkdir(parents=True, exist_ok=True)
         failed_path.parent.mkdir(parents=True, exist_ok=True)
